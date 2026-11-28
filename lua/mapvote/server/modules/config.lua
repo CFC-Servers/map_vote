@@ -11,7 +11,6 @@ function MapVote.MergeConfig( conf )
         if not hasField then
             print( "MapVote MergeConfig config has extra field: " .. k )
         elseif not valid then
-            MapVote.configIssues = {}
             print( "MapVote MergeConfig config is invalid: " .. reason )
             return reason
         else
@@ -70,6 +69,45 @@ function MapVote.LoadConfigFromFile( filename )
     end
 end
 
+MapVote.defaultLuaConfigPath = "mapvote/configs/default.lua"
+MapVote.overrideLuaConfigPath = "mapvote/configs/override.lua"
+
+-- load a lua config, returning its inner config table
+function MapVote.GetLuaConfig( path )
+    local cfg = include( path )
+    if type( cfg ) ~= "table" or type( cfg.config ) ~= "table" then
+        print( "MapVote config is invalid: " .. path .. " must return a table with a config table" )
+        return
+    end
+
+    return cfg.config
+end
+
+function MapVote.LoadDefaultLuaConfig()
+    local defaultConfig = MapVote.GetLuaConfig( MapVote.defaultLuaConfigPath )
+    if not defaultConfig then
+        error( "MapVote default config is missing or malformed" )
+    end
+
+    local defaultConfigErr = MapVote.SetConfig( defaultConfig )
+    if defaultConfigErr then
+        error( "MapVote default config is invalid: " .. defaultConfigErr )
+    end
+end
+
+-- override.lua is optional and takes priority over every other config source
+function MapVote.LoadOverrideLuaConfig()
+    if not file.Exists( MapVote.overrideLuaConfigPath, "LUA" ) then return end
+
+    local overrideConfig = MapVote.GetLuaConfig( MapVote.overrideLuaConfigPath )
+    if not overrideConfig then return end
+
+    local err = MapVote.MergeConfig( overrideConfig )
+    if err then
+        print( "MapVote config is invalid: " .. MapVote.overrideLuaConfigPath .. " - " .. err )
+    end
+end
+
 function MapVote.SaveConfigToFile( filename )
     file.Write( filename, util.TableToJSON( MapVote.GetConfig(), true ) )
 end
@@ -84,11 +122,7 @@ function MapVote.MigrateOldConfigs()
 end
 
 function MapVote.LoadConfig()
-    -- Default Config
-    local defaultConfigErr = MapVote.SetConfig( MapVote.configDefault )
-    if defaultConfigErr then
-        error( "MapVote default config is invalid: " .. defaultConfigErr )
-    end
+    MapVote.LoadDefaultLuaConfig()
 
     if file.Exists( MapVote.defaultConfigFilename, "DATA" ) then
         local err = MapVote.LoadConfigFromFile( MapVote.defaultConfigFilename )
@@ -99,8 +133,11 @@ function MapVote.LoadConfig()
         if MapVote.MigrateOldConfigs() then
             return MapVote.LoadConfig()
         end
+        -- saved before the override is applied so its values don't get baked into config.json
         MapVote.SaveConfigToFile( MapVote.defaultConfigFilename )
     end
+
+    MapVote.LoadOverrideLuaConfig()
 
     print( "MapVote config loaded" )
 end
